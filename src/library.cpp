@@ -1172,20 +1172,22 @@ Library read_gds(const char* filename, double unit, double tolerance, const Set<
                     reference->origin = origin;
                     if (reference->repetition.type != RepetitionType::None) {
                         Repetition* repetition = &reference->repetition;
+                        // Subtract in database units before scaling so that coincident
+                        // points give exactly zero, independently of FP contraction (#327).
+                        const double dx2 = factor * ((int64_t)data32[2] - data32[0]);
+                        const double dy2 = factor * ((int64_t)data32[3] - data32[1]);
+                        const double dx3 = factor * ((int64_t)data32[4] - data32[0]);
+                        const double dy3 = factor * ((int64_t)data32[5] - data32[1]);
                         if (reference->rotation == 0 && !reference->x_reflection &&
                             data32[3] == data32[1] && data32[4] == data32[0]) {
-                            repetition->spacing.x =
-                                (factor * data32[2] - origin.x) / repetition->columns;
-                            repetition->spacing.y =
-                                (factor * data32[5] - origin.y) / repetition->rows;
+                            repetition->spacing.x = dx2 / repetition->columns;
+                            repetition->spacing.y = dy3 / repetition->rows;
                         } else {
                             repetition->type = RepetitionType::Regular;
-                            repetition->v1.x =
-                                (factor * data32[2] - origin.x) / repetition->columns;
-                            repetition->v1.y =
-                                (factor * data32[3] - origin.y) / repetition->columns;
-                            repetition->v2.x = (factor * data32[4] - origin.x) / repetition->rows;
-                            repetition->v2.y = (factor * data32[5] - origin.y) / repetition->rows;
+                            repetition->v1.x = dx2 / repetition->columns;
+                            repetition->v1.y = dy2 / repetition->columns;
+                            repetition->v2.x = dx3 / repetition->rows;
+                            repetition->v2.y = dy3 / repetition->rows;
                         }
                     }
                 } else if (label) {

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+### Fixed
+- GDSII array references expanded into individual references on output when FP contraction (e.g. arm64 builds) left rounding residue in zero array vectors read from file (#327).
+
 ## 1.0.2 - 2026-10-19
 ### Fixed
 - Undefined behavior when linking polygon holes that could crash MSVC debug builds.
