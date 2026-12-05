@@ -3,6 +3,7 @@
 ## Unreleased
 ### Changed
 - Smaller OASIS output: the writer reuses modal variables (layer, datatype, dimensions, path parameters, text strings, placement cells) and writes positions relative to the previous element (#281).
+- OASIS name tables (cell names, text strings, property names and strings, layer names) are compressed in CBLOCKs, like cells (#281).
 ### Fixed
 - Corrupted cell name in OASIS output for references to cells not included in the library.
 

@@ -847,3 +847,53 @@ def test_oas_modal_variables_size(tmp_path: pathlib.Path):
     lib.write_oas(fname, compression_level=0)
     assert fname.stat().st_size < 5 * n
     assert len(gdstk.read_oas(fname).cells[0].polygons) == n
+
+
+def _oas_table_offsets(data: bytes):
+    # The END record takes the last 256 bytes; table-offsets are 6 (flag, offset) pairs
+    end = data[-256:]
+    assert end[0] == 2
+    offsets = []
+    i = 1
+    for _ in range(6):
+        assert end[i] == 1
+        i += 1
+        value = shift = 0
+        while True:
+            byte = end[i]
+            i += 1
+            value |= (byte & 0x7F) << shift
+            shift += 7
+            if byte < 0x80:
+                break
+        offsets.append(value)
+    return offsets
+
+
+@pytest.mark.parametrize("compression_level", (0, 6))
+def test_oas_name_tables(compression_level, tmp_path: pathlib.Path):
+    lib = gdstk.Library()
+    cell = lib.new_cell("top")
+    rect = gdstk.rectangle((0, 0), (1, 1))
+    rect.set_property("net", "VDD")
+    cell.add(rect, gdstk.Label("pin", (0, 0)))
+    lib.layer_names = {(1, 0): ("M1_DRAW", "M1_TEXT")}
+    fname = tmp_path / "tables.oas"
+    lib.write_oas(fname, compression_level=compression_level, validation="crc32")
+    assert gdstk.oas_validate(fname)[0]
+
+    # Tables are compressed into CBLOCKs, which the offsets point to
+    data = fname.read_bytes()
+    offsets = _oas_table_offsets(data)
+    # CELLNAME_IMPLICIT, TEXTSTRING, PROPNAME, PROPSTRING_IMPLICIT, LAYERNAME (data)
+    first_records = (3, 6, 8, 9, 11)
+    for offset, record in zip(offsets, first_records):
+        assert offset > 0
+        assert data[offset] == (34 if compression_level > 0 else record)
+
+    result = gdstk.read_oas(fname)
+    assert result.layer_names == lib.layer_names
+    result = result.cells[0]
+    assert result.name == "top"
+    assert result.labels[0].text == "pin"
+    assert result.polygons[0].get_property("net") == [b"VDD"]

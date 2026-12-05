@@ -405,6 +405,48 @@ static void* zalloc(void*, uInt count, uInt size) { return allocate(count * size
 
 static void zfree(void*, void* ptr) { free_allocation(ptr); }
 
+// Start buffering records that end_cblock will write as a CBLOCK (no-op without compression)
+static void begin_cblock(OasisStream& out, uint8_t compression_level) {
+    if (compression_level > 0) out.cursor = out.data;
+}
+
+// Write the records buffered since begin_cblock as a CBLOCK, if any
+static ErrorCode end_cblock(OasisStream& out, uint8_t compression_level) {
+    if (compression_level == 0) return ErrorCode::NoError;
+
+    ErrorCode error_code = ErrorCode::NoError;
+    uint64_t uncompressed_size = out.cursor - out.data;
+    out.cursor = NULL;
+    if (uncompressed_size == 0) return error_code;
+
+    z_stream s = {};
+    s.zalloc = zalloc;
+    s.zfree = zfree;
+    if (deflateInit2(&s, compression_level, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
+        if (error_logger) fputs("[GDSTK] Unable to initialize zlib.\n", error_logger);
+        error_code = ErrorCode::ZlibError;
+    }
+    s.avail_out = deflateBound(&s, (uLong)uncompressed_size);
+    uint8_t* buffer = (uint8_t*)allocate(s.avail_out);
+    s.next_out = buffer;
+    s.avail_in = (uInt)uncompressed_size;
+    s.next_in = out.data;
+    int ret = deflate(&s, Z_FINISH);
+    if (ret != Z_STREAM_END) {
+        if (error_logger) fputs("[GDSTK] Unable to compress CBLOCK.\n", error_logger);
+        error_code = ErrorCode::ZlibError;
+    }
+
+    oasis_putc((int)OasisRecord::CBLOCK, out);
+    oasis_putc(0, out);
+    oasis_write_unsigned_integer(out, uncompressed_size);
+    oasis_write_unsigned_integer(out, s.total_out);
+    oasis_write(buffer, 1, s.total_out, out);
+    free_allocation(buffer);
+    deflateEnd(&s);
+    return error_code;
+}
+
 ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
                              uint8_t compression_level, uint16_t config_flags) {
     ErrorCode error_code = ErrorCode::NoError;
@@ -618,9 +660,7 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
         OasisModalState& modal = state.modal;
         oasis_putc((int)OasisRecord::XYRELATIVE, out);
 
-        if (compression_level > 0) {
-            out.cursor = out.data;
-        }
+        begin_cblock(out, compression_level);
 
         // Cell contents
         Polygon** poly_p = cell->polygon_array.items;
@@ -776,43 +816,14 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
             if (err != ErrorCode::NoError) error_code = err;
         }
 
-        if (compression_level > 0) {
-            uint64_t uncompressed_size = out.cursor - out.data;
-            out.cursor = NULL;
-
-            // Skip empty cells
-            if (uncompressed_size > 0) {
-                z_stream s = {};
-                s.zalloc = zalloc;
-                s.zfree = zfree;
-                if (deflateInit2(&s, compression_level, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) !=
-                    Z_OK) {
-                    if (error_logger) fputs("[GDSTK] Unable to initialize zlib.\n", error_logger);
-                    error_code = ErrorCode::ZlibError;
-                }
-                s.avail_out = deflateBound(&s, (uLong)uncompressed_size);
-                uint8_t* buffer = (uint8_t*)allocate(s.avail_out);
-                s.next_out = buffer;
-                s.avail_in = (uInt)uncompressed_size;
-                s.next_in = out.data;
-                int ret = deflate(&s, Z_FINISH);
-                if (ret != Z_STREAM_END) {
-                    if (error_logger) fputs("[GDSTK] Unable to compress CBLOCK.\n", error_logger);
-                    error_code = ErrorCode::ZlibError;
-                }
-
-                oasis_putc((int)OasisRecord::CBLOCK, out);
-                oasis_putc(0, out);
-                oasis_write_unsigned_integer(out, uncompressed_size);
-                oasis_write_unsigned_integer(out, s.total_out);
-                oasis_write(buffer, 1, s.total_out, out);
-                free_allocation(buffer);
-                deflateEnd(&s);
-            }
-        }
+        // Empty cells are not compressed
+        err = end_cblock(out, compression_level);
+        if (err != ErrorCode::NoError) error_code = err;
     }
 
+    // Name tables are compressed as well.  Their offsets point to the CBLOCK records.
     uint64_t cell_name_offset = c_size > 0 ? ftell(out.file) : 0;
+    begin_cblock(out, compression_level);
     cell_p = cell_array.items;
     Map<GeometryInfo> cache = {};
     for (uint64_t i = 0; i < c_size; i++) {
@@ -856,8 +867,11 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
         item->value.clear();
     }
     cache.clear();
+    err = end_cblock(out, compression_level);
+    if (err != ErrorCode::NoError) error_code = err;
 
     uint64_t text_string_offset = text_string_map.count > 0 ? ftell(out.file) : 0;
+    begin_cblock(out, compression_level);
     for (MapItem<uint64_t>* item = text_string_map.next(NULL); item;
          item = text_string_map.next(item)) {
         oasis_putc((int)OasisRecord::TEXTSTRING, out);
@@ -866,8 +880,11 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
         oasis_write(item->key, 1, len, out);
         oasis_write_unsigned_integer(out, item->value);
     }
+    err = end_cblock(out, compression_level);
+    if (err != ErrorCode::NoError) error_code = err;
 
     uint64_t prop_name_offset = state.property_name_map.count > 0 ? ftell(out.file) : 0;
+    begin_cblock(out, compression_level);
     for (MapItem<uint64_t>* item = state.property_name_map.next(NULL); item;
          item = state.property_name_map.next(item)) {
         oasis_putc((int)OasisRecord::PROPNAME, out);
@@ -876,8 +893,11 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
         oasis_write(item->key, 1, len, out);
         oasis_write_unsigned_integer(out, item->value);
     }
+    err = end_cblock(out, compression_level);
+    if (err != ErrorCode::NoError) error_code = err;
 
     uint64_t prop_string_offset = state.property_value_array.count > 0 ? ftell(out.file) : 0;
+    begin_cblock(out, compression_level);
     PropertyValue** value_p = state.property_value_array.items;
     for (uint64_t i = state.property_value_array.count; i > 0; i--) {
         PropertyValue* value = *value_p++;
@@ -885,9 +905,14 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
         oasis_write_unsigned_integer(out, value->count);
         oasis_write(value->bytes, 1, value->count, out);
     }
+    err = end_cblock(out, compression_level);
+    if (err != ErrorCode::NoError) error_code = err;
 
     uint64_t layer_name_offset = layer_names.count > 0 ? ftell(out.file) : 0;
+    begin_cblock(out, compression_level);
     layernames_to_oas(layer_names, out);
+    err = end_cblock(out, compression_level);
+    if (err != ErrorCode::NoError) error_code = err;
 
     oasis_putc((int)OasisRecord::END, out);
 
