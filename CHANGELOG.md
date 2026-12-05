@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+### Fixed
+- `FlexPath` segments exactly one tolerance long dropped on OASIS/GDSII output due to floating point rounding (#277).
+
 ## 1.0.2 - 2026-10-19
 ### Fixed
 - Undefined behavior when linking polygon holes that could crash MSVC debug builds.

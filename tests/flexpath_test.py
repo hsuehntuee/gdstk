@@ -175,3 +175,20 @@ def test_min_length():
     path = gdstk.FlexPath(((0, 0), (tol, 0)), width=0.01, tolerance=tol)
     assert path.to_polygons()
 
+
+
+def test_min_length_rounding(tmp_path):
+    # Segment of exactly one grid step whose float length rounds below tolerance (#277)
+    tol = 1e-3
+    path = gdstk.FlexPath(((3.279, 5.584), (3.28, 5.584)), 0.1, tolerance=tol, simple_path=True)
+    assert path.to_polygons()
+    assert len(path.spine()) == 2
+
+    lib = gdstk.Library("test")
+    lib.new_cell("CELL").add(path)
+    fname = str(tmp_path / "min_length_rounding.oas")
+    lib.write_oas(fname)
+    assert len(path.spine()) == 2
+    paths = gdstk.read_oas(fname).cells[0].paths
+    assert len(paths) == 1
+    assert len(paths[0].spine()) == 2
