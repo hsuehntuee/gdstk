@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+### Changed
+- Smaller OASIS output: the writer reuses modal variables (layer, datatype, dimensions, path parameters, text strings, placement cells) and writes positions relative to the previous element (#281).
 ### Fixed
 - Corrupted cell name in OASIS output for references to cells not included in the library.
 

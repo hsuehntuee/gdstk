@@ -613,11 +613,15 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
 
         assert(cell_name_map.get(cell->name) == i);
 
+        // The CELL record resets all modal variables
+        state.modal = {};
+        OasisModalState& modal = state.modal;
+        oasis_putc((int)OasisRecord::XYRELATIVE, out);
+
         if (compression_level > 0) {
             out.cursor = out.data;
         }
 
-        // TODO: Use modal variables
         // Cell contents
         Polygon** poly_p = cell->polygon_array.items;
         for (uint64_t j = cell->polygon_array.count; j > 0; j--) {
@@ -681,32 +685,38 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
             }
             const char* name_ = (ref->type == ReferenceType::Cell) ? ref->cell->name : ref->name;
             bool reference_exists = cell_name_map.has_key(name_);
-            uint8_t info = reference_exists ? 0xF0 : 0xB0;
+            const bool write_cell =
+                modal.placement_cell == NULL || strcmp(modal.placement_cell, name_) != 0;
+            modal.placement_cell = name_;
+            const IntVec2 origin = {(int64_t)llround(ref->origin.x * state.scaling),
+                                    (int64_t)llround(ref->origin.y * state.scaling)};
+            const IntVec2 delta = oasis_modal_xy_delta(modal.placement_pos, origin);
+            // Info bits common to both placement records: C (0x80), N (0x40), X (0x20),
+            // Y (0x10), R (0x08), F (0x01)
+            uint8_t info = 0;
+            if (write_cell) info |= reference_exists ? 0xC0 : 0x80;
+            if (delta.x != 0) info |= 0x20;
+            if (delta.y != 0) info |= 0x10;
             bool has_repetition = ref->repetition.get_count() > 1;
             if (has_repetition) info |= 0x08;
             if (ref->x_reflection) info |= 0x01;
             int64_t m;
-            if (ref->magnification == 1.0 && is_multiple_of_pi_over_2(ref->rotation, m)) {
+            const bool simple_transform =
+                ref->magnification == 1.0 && is_multiple_of_pi_over_2(ref->rotation, m);
+            if (simple_transform) {
                 if (m < 0) {
                     info |= ((uint8_t)(0x03 & ((m % 4) + 4))) << 1;
                 } else {
                     info |= ((uint8_t)(0x03 & (m % 4))) << 1;
                 }
                 oasis_putc((int)OasisRecord::PLACEMENT, out);
-                oasis_putc(info, out);
-                if (reference_exists) {
-                    uint64_t index = cell_name_map.get(name_);
-                    oasis_write_unsigned_integer(out, index);
-                } else {
-                    uint64_t len = strlen(name_);
-                    oasis_write_unsigned_integer(out, len);
-                    oasis_write(name_, 1, len, out);
-                }
             } else {
                 if (ref->magnification != 1) info |= 0x04;
                 if (ref->rotation != 0) info |= 0x02;
                 oasis_putc((int)OasisRecord::PLACEMENT_TRANSFORM, out);
-                oasis_putc(info, out);
+            }
+            oasis_putc(info, out);
+            if (write_cell) {
                 if (reference_exists) {
                     uint64_t index = cell_name_map.get(name_);
                     oasis_write_unsigned_integer(out, index);
@@ -715,6 +725,8 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
                     oasis_write_unsigned_integer(out, len);
                     oasis_write(name_, 1, len, out);
                 }
+            }
+            if (!simple_transform) {
                 if (ref->magnification != 1) {
                     oasis_write_real(out, ref->magnification);
                 }
@@ -722,8 +734,7 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
                     oasis_write_real(out, ref->rotation * (180.0 / M_PI));
                 }
             }
-            oasis_write_integer(out, (int64_t)llround(ref->origin.x * state.scaling));
-            oasis_write_integer(out, (int64_t)llround(ref->origin.y * state.scaling));
+            oasis_write_xy_delta(out, delta);
             if (has_repetition) oasis_write_repetition(out, ref->repetition, state.scaling);
             err = properties_to_oas(ref->properties, out, state);
             if (err != ErrorCode::NoError) error_code = err;
@@ -732,11 +743,6 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
         Label** label_p = cell->label_array.items;
         for (uint64_t j = cell->label_array.count; j > 0; j--) {
             Label* label = *label_p++;
-            uint8_t info = 0x7B;
-            bool has_repetition = label->repetition.get_count() > 1;
-            if (has_repetition) info |= 0x04;
-            oasis_putc((int)OasisRecord::TEXT, out);
-            oasis_putc(info, out);
             uint64_t index;
             if (text_string_map.has_key(label->text)) {
                 index = text_string_map.get(label->text);
@@ -744,11 +750,27 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
                 index = text_string_map.count;
                 text_string_map.set(label->text, index);
             }
-            oasis_write_unsigned_integer(out, index);
-            oasis_write_unsigned_integer(out, get_layer(label->tag));
-            oasis_write_unsigned_integer(out, get_type(label->tag));
-            oasis_write_integer(out, (int64_t)llround(label->origin.x * state.scaling));
-            oasis_write_integer(out, (int64_t)llround(label->origin.y * state.scaling));
+            const bool write_string = modal.text_string.update(index);
+            const bool write_textlayer = modal.textlayer.update(get_layer(label->tag));
+            const bool write_texttype = modal.texttype.update(get_type(label->tag));
+            const IntVec2 origin = {(int64_t)llround(label->origin.x * state.scaling),
+                                    (int64_t)llround(label->origin.y * state.scaling)};
+            const IntVec2 delta = oasis_modal_xy_delta(modal.text_pos, origin);
+            bool has_repetition = label->repetition.get_count() > 1;
+            // Info bits: C (0x40), N (0x20), X (0x10), Y (0x08), R (0x04), T (0x02), L (0x01)
+            uint8_t info = 0;
+            if (write_string) info |= 0x60;
+            if (delta.x != 0) info |= 0x10;
+            if (delta.y != 0) info |= 0x08;
+            if (has_repetition) info |= 0x04;
+            if (write_texttype) info |= 0x02;
+            if (write_textlayer) info |= 0x01;
+            oasis_putc((int)OasisRecord::TEXT, out);
+            oasis_putc(info, out);
+            if (write_string) oasis_write_unsigned_integer(out, index);
+            if (write_textlayer) oasis_write_unsigned_integer(out, get_layer(label->tag));
+            if (write_texttype) oasis_write_unsigned_integer(out, get_type(label->tag));
+            oasis_write_xy_delta(out, delta);
             if (has_repetition) oasis_write_repetition(out, label->repetition, state.scaling);
             err = properties_to_oas(label->properties, out, state);
             if (err != ErrorCode::NoError) error_code = err;

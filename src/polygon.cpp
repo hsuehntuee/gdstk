@@ -836,8 +836,17 @@ static bool is_circle(const Array<Vec2> point_array, double tolerance, Vec2& cen
     return true;
 }
 
+// Writes the record type, info byte, and the layer and datatype fields if flagged in info
+static void write_geometry_header(OasisStream& out, OasisRecord record, uint8_t info, Tag tag) {
+    oasis_putc((int)record, out);
+    oasis_putc(info, out);
+    if (info & 0x01) oasis_write_unsigned_integer(out, get_layer(tag));
+    if (info & 0x02) oasis_write_unsigned_integer(out, get_type(tag));
+}
+
 ErrorCode Polygon::to_oas(OasisStream& out, OasisState& state) const {
     ErrorCode error_code = ErrorCode::NoError;
+    OasisModalState& modal = state.modal;
     Vec2 center;
     double radius;
     IntVec2 corner, size;
@@ -847,113 +856,110 @@ ErrorCode Polygon::to_oas(OasisStream& out, OasisState& state) const {
     Array<IntVec2> points = {};
     scale_and_round_array(point_array, state.scaling, points);
 
+    // Info bits common to all geometry records: X (0x10), Y (0x08), R (0x04), D (0x02), L (0x01)
+    uint8_t info = 0;
+    if (has_repetition) info |= 0x04;
+    if (modal.datatype.update(get_type(tag))) info |= 0x02;
+    if (modal.layer.update(get_layer(tag))) info |= 0x01;
+
     if ((state.config_flags & OASIS_CONFIG_DETECT_RECTANGLES) &&
         is_rectangle(points, corner, size)) {
-        bool is_square = size.x == size.y;
-        uint8_t info;
+        const bool is_square = size.x == size.y;
+        const bool write_w = modal.geometry_w.update(size.x);
+        bool write_h = false;
         if (is_square) {
-            info = 0xDB;
+            info |= 0x80;
+            // Readers differ on whether a square sets the modal height, so it becomes unknown
+            modal.geometry_h.defined = false;
         } else {
-            info = 0x7B;
+            write_h = modal.geometry_h.update(size.y);
         }
-        if (has_repetition) info |= 0x04;
-        oasis_putc((int)OasisRecord::RECTANGLE, out);
-        oasis_putc(info, out);
-        oasis_write_unsigned_integer(out, get_layer(tag));
-        oasis_write_unsigned_integer(out, get_type(tag));
-        oasis_write_unsigned_integer(out, size.x);
-        if (!is_square) oasis_write_unsigned_integer(out, size.y);
-        oasis_write_integer(out, corner.x);
-        oasis_write_integer(out, corner.y);
-        // if (is_square)
-        //     printf("SQUARE @ (%ld, %ld) w %ld\n", corner.x, corner.y, size.x);
-        // else
-        //     printf("RECTANGLE @ (%ld, %ld) w %ld, h %ld\n", corner.x, corner.y, size.x,
-        //     size.y);
+        if (write_w) info |= 0x40;
+        if (write_h) info |= 0x20;
+        const IntVec2 delta = oasis_modal_xy_delta(modal.geometry_pos, corner);
+        if (delta.x != 0) info |= 0x10;
+        if (delta.y != 0) info |= 0x08;
+        write_geometry_header(out, OasisRecord::RECTANGLE, info, tag);
+        if (write_w) oasis_write_unsigned_integer(out, size.x);
+        if (write_h) oasis_write_unsigned_integer(out, size.y);
+        oasis_write_xy_delta(out, delta);
     } else if ((state.config_flags & OASIS_CONFIG_DETECT_TRAPEZOIDS) &&
                is_trapezoid(points, type, corner, size, delta_a, delta_b)) {
+        const IntVec2 delta = oasis_modal_xy_delta(modal.geometry_pos, corner);
+        if (delta.x != 0) info |= 0x10;
+        if (delta.y != 0) info |= 0x08;
         if (type > 25) {
-            uint8_t info = type == 26 ? 0x7B : 0xFB;
-            if (has_repetition) info |= 0x04;
+            // Vertical orientation flag
+            if (type != 26) info |= 0x80;
+            const bool write_w = modal.geometry_w.update(size.x);
+            const bool write_h = modal.geometry_h.update(size.y);
+            if (write_w) info |= 0x40;
+            if (write_h) info |= 0x20;
+            OasisRecord record = OasisRecord::TRAPEZOID_AB;
             if (delta_a == 0) {
-                oasis_putc((int)OasisRecord::TRAPEZOID_B, out);
+                record = OasisRecord::TRAPEZOID_B;
             } else if (delta_b == 0) {
-                oasis_putc((int)OasisRecord::TRAPEZOID_A, out);
-            } else {
-                oasis_putc((int)OasisRecord::TRAPEZOID_AB, out);
+                record = OasisRecord::TRAPEZOID_A;
             }
-            oasis_putc(info, out);
-            oasis_write_unsigned_integer(out, get_layer(tag));
-            oasis_write_unsigned_integer(out, get_type(tag));
-            oasis_write_unsigned_integer(out, size.x);
-            oasis_write_unsigned_integer(out, size.y);
-            if (delta_a == 0) {
+            write_geometry_header(out, record, info, tag);
+            if (write_w) oasis_write_unsigned_integer(out, size.x);
+            if (write_h) oasis_write_unsigned_integer(out, size.y);
+            if (record == OasisRecord::TRAPEZOID_B) {
                 oasis_write_1delta(out, delta_b);
-                // printf("TRAPEZOID_B %s @ (%ld, %ld) w %ld, h %ld, db %ld\n",
-                //        type == 26 ? "hor" : "ver", corner.x, corner.y, size.x, size.y,
-                //        delta_b);
-            } else if (delta_b == 0) {
+            } else if (record == OasisRecord::TRAPEZOID_A) {
                 oasis_write_1delta(out, delta_a);
-                // printf("TRAPEZOID_A %s @ (%ld, %ld) w %ld, h %ld, da %ld\n",
-                //        type == 26 ? "hor" : "ver", corner.x, corner.y, size.x, size.y,
-                //        delta_a);
             } else {
                 oasis_write_1delta(out, delta_a);
                 oasis_write_1delta(out, delta_b);
-                // printf("TRAPEZOID_AB %s @ (%ld, %ld) w %ld, h %ld, da %ld, db %ld\n",
-                //        type == 26 ? "hor" : "ver", corner.x, corner.y, size.x, size.y,
-                //        delta_a, delta_b);
             }
         } else {
-            uint8_t info = 0x9B;
-            bool use_h = type < 16 || type == 20 || type == 21 || type == 24;
-            bool use_w = type != 20 && type != 21;
-            if (use_h) info |= 0x20;
-            if (use_w) info |= 0x40;
-            if (has_repetition) info |= 0x04;
-            oasis_putc((int)OasisRecord::CTRAPEZOID, out);
-            oasis_putc(info, out);
-            oasis_write_unsigned_integer(out, get_layer(tag));
-            oasis_write_unsigned_integer(out, get_type(tag));
-            oasis_putc(type, out);
-            if (use_w) oasis_write_unsigned_integer(out, size.x);
-            if (use_h) oasis_write_unsigned_integer(out, size.y);
-            // if (use_w && use_h)
-            //     printf("CTRAPEZOID %hu @ (%ld, %ld) w  %ld, h %ld\n", type, corner.x,
-            //     corner.y,
-            //            size.x, size.y);
-            // else if (use_w)
-            //     printf("CTRAPEZOID %hu @ (%ld, %ld) w %ld\n", type, corner.x, corner.y,
-            //     size.x);
-            // else
-            //     printf("CTRAPEZOID %hu @ (%ld, %ld) h %ld\n", type, corner.x, corner.y,
-            //     size.y);
+            const bool use_h = type < 16 || type == 20 || type == 21 || type == 24;
+            const bool use_w = type != 20 && type != 21;
+            // Readers differ on what a ctrapezoid does to the dimension it does not use
+            bool write_w = false;
+            bool write_h = false;
+            if (use_w) {
+                write_w = modal.geometry_w.update(size.x);
+            } else {
+                modal.geometry_w.defined = false;
+            }
+            if (use_h) {
+                write_h = modal.geometry_h.update(size.y);
+            } else {
+                modal.geometry_h.defined = false;
+            }
+            const bool write_type = modal.ctrapezoid_type.update(type);
+            if (write_type) info |= 0x80;
+            if (write_w) info |= 0x40;
+            if (write_h) info |= 0x20;
+            write_geometry_header(out, OasisRecord::CTRAPEZOID, info, tag);
+            if (write_type) oasis_putc(type, out);
+            if (write_w) oasis_write_unsigned_integer(out, size.x);
+            if (write_h) oasis_write_unsigned_integer(out, size.y);
         }
-        oasis_write_integer(out, corner.x);
-        oasis_write_integer(out, corner.y);
+        oasis_write_xy_delta(out, delta);
     } else if (state.circle_tolerance > 0 &&
                is_circle(point_array, state.circle_tolerance, center, radius)) {
-        uint8_t info = 0x3B;
-        if (has_repetition) info |= 0x04;
-        oasis_putc((int)OasisRecord::CIRCLE, out);
-        oasis_putc(info, out);
-        oasis_write_unsigned_integer(out, get_layer(tag));
-        oasis_write_unsigned_integer(out, get_type(tag));
-        oasis_write_unsigned_integer(out, (uint64_t)llround(radius * state.scaling));
-        oasis_write_integer(out, (int64_t)llround(center.x * state.scaling));
-        oasis_write_integer(out, (int64_t)llround(center.y * state.scaling));
-        // printf("CIRCLE @ (%lf, %lf) r %lf\n", center.x, center.y, radius);
+        const uint64_t scaled_radius = (uint64_t)llround(radius * state.scaling);
+        const bool write_radius = modal.circle_radius.update(scaled_radius);
+        if (write_radius) info |= 0x20;
+        const IntVec2 scaled_center = {(int64_t)llround(center.x * state.scaling),
+                                       (int64_t)llround(center.y * state.scaling)};
+        const IntVec2 delta = oasis_modal_xy_delta(modal.geometry_pos, scaled_center);
+        if (delta.x != 0) info |= 0x10;
+        if (delta.y != 0) info |= 0x08;
+        write_geometry_header(out, OasisRecord::CIRCLE, info, tag);
+        if (write_radius) oasis_write_unsigned_integer(out, scaled_radius);
+        oasis_write_xy_delta(out, delta);
     } else {
-        uint8_t info = 0x3B;
-        if (has_repetition) info |= 0x04;
-        oasis_putc((int)OasisRecord::POLYGON, out);
-        oasis_putc(info, out);
-        oasis_write_unsigned_integer(out, get_layer(tag));
-        oasis_write_unsigned_integer(out, get_type(tag));
+        // Point list is always written
+        info |= 0x20;
+        const IntVec2 delta = oasis_modal_xy_delta(modal.geometry_pos, points[0]);
+        if (delta.x != 0) info |= 0x10;
+        if (delta.y != 0) info |= 0x08;
+        write_geometry_header(out, OasisRecord::POLYGON, info, tag);
         oasis_write_point_list(out, points, true);
-        oasis_write_integer(out, points[0].x);
-        oasis_write_integer(out, points[0].y);
-        // printf("POLYGON @ (%ld, %ld)\n", points[0].x, points[0].y);
+        oasis_write_xy_delta(out, delta);
     }
     if (has_repetition) oasis_write_repetition(out, repetition, state.scaling);
     ErrorCode err = properties_to_oas(properties, out, state);
