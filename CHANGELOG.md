@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+### Fixed
+- Corrupted cell name in OASIS output for references to cells not included in the library.
+
 ## 1.0.2 - 2026-10-19
 ### Fixed
 - Undefined behavior when linking polygon holes that could crash MSVC debug builds.

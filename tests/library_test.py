@@ -722,3 +722,16 @@ def test_empty_path_warning(
     else:
         with pytest.warns(RuntimeWarning, match="Empty path"):
             write_f(lib, tmp_path / "out")
+
+
+def test_oas_reference_to_cell_outside_library(tmp_path: pathlib.Path):
+    # The referenced cell is not written, so the reference must keep its name
+    top = gdstk.Cell("top")
+    top.add(gdstk.Reference(gdstk.Cell("child"), (1, 2)))
+    lib = gdstk.Library()
+    lib.add(top)
+    fname = tmp_path / "out.oas"
+    lib.write_oas(fname)
+    with pytest.warns(RuntimeWarning, match="Missing reference"):
+        reference = gdstk.read_oas(fname).cells[0].references[0]
+    assert reference.cell == "child"
