@@ -690,6 +690,13 @@ void oasis_write_real(OasisStream& out, double value) {
 
 void oasis_write_point_list(OasisStream& out, Array<IntVec2>& points, bool closed) {
     if (points.count < 1) return;
+    if (points.count == 1 && !closed) {
+        // Point lists cannot be empty, so a single-point path gets a zero-length segment
+        oasis_putc((uint8_t)OasisPointList::ManhattanHorizontalFirst, out);
+        oasis_write_unsigned_integer(out, 1);
+        oasis_write_1delta(out, 0);
+        return;
+    }
     IntVec2 last_delta = points[0] - points[points.count - 1];
     // We never use Relative to write point lists.  It serves only to indicate
     // the initial state and will be overwritten in the first iteration.

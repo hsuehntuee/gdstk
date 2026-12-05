@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+### Fixed
+- Empty point list written to OASIS for paths that collapse to a single point, which made the whole file unreadable by other tools such as KLayout.
+
 ## 1.0.2 - 2026-10-19
 ### Fixed
 - Undefined behavior when linking polygon holes that could crash MSVC debug builds.
