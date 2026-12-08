@@ -6,10 +6,11 @@ requires = [
 build-backend = "scikit_build_core.build"
 
 [project]
-name = "gdstk"
-version = "1.0.2"
+name = "gdstk-ng"
+version = "1.1.0"
 authors = [{name = "Lucas H. Gabrielli", email = "heitzmann@gmail.com"}]
-description = "Python module for creation and manipulation of GDSII files."
+maintainers = [{name = "Yen-Hung Hsueh", email = "ntueehsueh@gmail.com"}]
+description = "Maintained continuation of gdstk: creation and manipulation of GDSII and OASIS files."
 readme = "README.md"
 keywords = ["GDSII", "OASIS", "CAD",  "layout"]
 classifiers = [
@@ -38,8 +39,10 @@ docs = ["sphinx", "sphinx_rtd_theme", "sphinx-inline-tabs", "matplotlib"]
 
 [project.urls]
 documentation = "https://heitzmann.github.io/gdstk/"
-repository = "https://github.com/heitzmann/gdstk"
-changelog = "https://github.com/heitzmann/gdstk/blob/main/CHANGELOG.md"
+repository = "https://github.com/hsuehntuee/gdstk"
+changelog = "https://github.com/hsuehntuee/gdstk/blob/main/CHANGELOG.md"
+issues = "https://github.com/hsuehntuee/gdstk/issues"
+original = "https://github.com/heitzmann/gdstk"
 
 [tool.scikit-build]
 cmake.version = ">=3.26"

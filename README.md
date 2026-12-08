@@ -1,18 +1,16 @@
 # GDSTK
 
-[![Boost Software License - Version 1.0](https://img.shields.io/github/license/heitzmann/gdstk.svg)](https://www.boost.org/LICENSE_1_0.txt)
-[![Tests Runner](https://github.com/heitzmann/gdstk/actions/workflows/run-tests.yml/badge.svg)](https://github.com/heitzmann/gdstk/actions/workflows/run-tests.yml)
-[![Publish Docs](https://github.com/heitzmann/gdstk/actions/workflows/publish-docs.yml/badge.svg)](https://github.com/heitzmann/gdstk/actions/workflows/publish-docs.yml)
-[![Package Builder](https://github.com/heitzmann/gdstk/actions/workflows/publish-packages.yml/badge.svg)](https://github.com/heitzmann/gdstk/actions/workflows/publish-packages.yml)
-[![Downloads](https://img.shields.io/github/downloads/heitzmann/gdstk/total.svg)](https://github.com/heitzmann/gdstk/releases)
+[![Boost Software License - Version 1.0](https://img.shields.io/github/license/hsuehntuee/gdstk.svg)](https://www.boost.org/LICENSE_1_0.txt)
+[![Tests Runner](https://github.com/hsuehntuee/gdstk/actions/workflows/run-tests.yml/badge.svg)](https://github.com/hsuehntuee/gdstk/actions/workflows/run-tests.yml)
+[![Package Builder](https://github.com/hsuehntuee/gdstk/actions/workflows/publish-packages.yml/badge.svg)](https://github.com/hsuehntuee/gdstk/actions/workflows/publish-packages.yml)
+[![PyPI](https://img.shields.io/pypi/v/gdstk-ng.svg)](https://pypi.org/project/gdstk-ng/)
 
 > [!NOTE]
-> The last release of gdstk is 1.0.2 on Oct 19, 2026.
-> For the past few years, I've been working professsionally in the development of [PhotonForge](https://www.flexcompute.com/photonforge/), a more complete tool for photonics design automation.
-> It did use gdstk under the hood for a while, but not since a few past versions.
-> Continuing the development of gdstk could become a conflict of interests, so I've been only merging PR's latelly.
-> Now, with PhotonForge v2.0 being [available for free](https://pypi.org/project/photonforge/), I do not see the need of continuing to support gdskt.
-> Thanks for everyone who contributed to this project or used it and suupported it in any way.
+> This is a maintained continuation of [gdstk](https://github.com/heitzmann/gdstk) by Lucas H. Gabrielli, whose repository was archived after release 1.0.2.
+> It is published on PyPI as `gdstk-ng` and is not affiliated with or endorsed by the original author.
+> The module is still imported as `gdstk`, so existing code works unchanged.
+> Install either `gdstk` or `gdstk-ng` in an environment, not both.
+> Changes since 1.0.2 are listed in the [changelog](CHANGELOG.md).
 
 Gdstk (GDSII Tool Kit) is a C++ library for creation and manipulation of GDSII and OASIS files.
 It is also available as a Python module meant to be a successor to [Gdspy](https://github.com/heitzmann/gdspy).
@@ -54,7 +52,7 @@ The library depends on [zlib](https://zlib.net/) and [qhull](http://www.qhull.or
 
 ### Python wrapper
 
-The Python module can be installed via pip, Conda or compiled directly from source.
+The Python module can be installed via pip or compiled directly from source.
 It depends on:
 
 * [zlib](https://zlib.net/)
@@ -66,10 +64,10 @@ It depends on:
 
 #### From PyPI
 
-Simply run the following to install the package for the current user:
+Install the package with:
 
 ```sh
-pip install --user gdstk
+pip install gdstk-ng
 ```
 
 Or download and install the available wheels manually.
@@ -92,7 +90,8 @@ This will create a _dist_ directory containing the compiled _.whl_ package that 
 
 ## Support
 
-Help support Gdstk development by [donating via PayPal](https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_id=JD2EUE2WPPBQQ) or [sponsoring me on GitHub](https://github.com/sponsors/heitzmann).
+Bug reports and pull requests are welcome in the [issue tracker](https://github.com/hsuehntuee/gdstk/issues).
+To support the original author, see [his GitHub profile](https://github.com/heitzmann).
 
 
 ## Benchmarks

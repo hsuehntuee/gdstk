@@ -13,4 +13,4 @@ endif()
 
 install(TARGETS _gdstk
     COMPONENT _gdstk
-    DESTINATION ${SKBUILD_PROJECT_NAME})
+    DESTINATION gdstk)

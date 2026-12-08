@@ -2,6 +2,7 @@
 
 ## Unreleased
 ### Changed
+- Published on PyPI as `gdstk-ng`, a maintained continuation of gdstk 1.0.2. The module is still imported as `gdstk`.
 - Smaller OASIS output: the writer reuses modal variables (layer, datatype, dimensions, path parameters, text strings, placement cells) and writes positions relative to the previous element (#281).
 - OASIS name tables (cell names, text strings, property names and strings, layer names) are compressed in CBLOCKs, like cells (#281).
 ### Fixed

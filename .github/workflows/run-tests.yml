@@ -12,8 +12,8 @@ jobs:
     name: Test for ${{ matrix.python-version }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
           cache: 'pip'
@@ -42,7 +42,7 @@ jobs:
         run: |
           python -m build -w
           mv gdstk gdstk_src
-          pip install --no-index --find-links dist gdstk
+          pip install --no-index --find-links dist gdstk-ng
       - name: Test
         run: python -m pytest
 
@@ -57,7 +57,7 @@ jobs:
     name: Test for ${{ matrix.python-version }} on windows-latest
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: ilammy/msvc-dev-cmd@v1
       - uses: johnwason/vcpkg-action@v6
         with:
@@ -65,7 +65,7 @@ jobs:
           triplet: x64-windows-static
           token: ${{ github.token }}
           github-binarycache: true
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
           cache: 'pip'
@@ -79,7 +79,7 @@ jobs:
         run: |
           python -m build -w
           Rename-Item -Path "gdstk" -NewName "gdstk_src"
-          pip install --no-index --find-links dist gdstk
+          pip install --no-index --find-links dist gdstk-ng
         env:
           CMAKE_GENERATOR: "Ninja"
           CMAKE_TOOLCHAIN_FILE: "${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake"
