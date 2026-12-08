@@ -766,3 +766,19 @@ def test_gds_aref_zero_vector_roundtrip(tmp_path):
     output = tmp_path / "array_out.gds"
     result.write_gds(output)
     assert output.stat().st_size < 2 * filename.stat().st_size
+
+
+def test_oas_single_point_path(tmp_path: pathlib.Path):
+    # A FlexPath shorter than its tolerance collapses to a single point on output, which must
+    # still be written with a non-empty point list (other readers reject empty ones).
+    lib = gdstk.Library()
+    tol = lib.precision / lib.unit
+    path = gdstk.FlexPath(((0, 0), (tol / 3, 0)), 0.01, tolerance=tol, simple_path=True)
+    lib.new_cell("top").add(path)
+    fname = tmp_path / "single_point.oas"
+    lib.write_oas(fname)
+    result = gdstk.read_oas(fname).cells[0].paths
+    assert len(result) == 1
+    spine = result[0].spine()
+    assert len(spine) == 2
+    assert numpy.allclose(spine, ((0, 0), (0, 0)))

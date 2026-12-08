@@ -4,6 +4,7 @@
 ### Fixed
 - `FlexPath` segments exactly one tolerance long dropped on OASIS/GDSII output due to floating point rounding (#277).
 - GDSII array references expanded into individual references on output when FP contraction (e.g. arm64 builds) left rounding residue in zero array vectors read from file (#327).
+- Empty point list written to OASIS for paths that collapse to a single point, which made the whole file unreadable by other tools such as KLayout.
 
 ## 1.0.2 - 2026-10-19
 ### Fixed
