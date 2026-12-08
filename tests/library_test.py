@@ -722,3 +722,47 @@ def test_empty_path_warning(
     else:
         with pytest.warns(RuntimeWarning, match="Empty path"):
             write_f(lib, tmp_path / "out")
+
+
+def test_gds_aref_zero_vector_roundtrip(tmp_path):
+    # A 1 x N array with a large origin, rotation and reflection (#327). The column
+    # vector is zero and must be read back as exactly zero, otherwise the writer
+    # cannot export an AREF and expands the array into N separate references.
+    library = gdstk.Library()
+    leaf = library.new_cell("LEAF").add(gdstk.rectangle((0, 0), (1, 2)))
+    library.new_cell("TOP").add(
+        gdstk.Reference(
+            leaf, columns=1, rows=2, spacing=(10, 20), rotation=numpy.pi / 2, x_reflection=True
+        )
+    )
+    filename = tmp_path / "array.gds"
+    library.write_gds(filename)
+
+    origin = (1634, 5620116)
+    rows = 10000
+    data = bytearray(filename.read_bytes())
+    cursor = 0
+    in_array = False
+    while cursor < len(data):
+        length, record = struct.unpack_from(">HH", data, cursor)
+        if record == 0x0B00:
+            in_array = True
+        elif in_array and record == 0x1302:
+            struct.pack_into(">HH", data, cursor + 4, 1, rows)
+        elif in_array and record == 0x1003:
+            struct.pack_into(
+                ">6i", data, cursor + 4, *origin, *origin, origin[0], origin[1] + rows * 540
+            )
+            break
+        cursor += length
+    assert in_array and cursor < len(data)
+    filename.write_bytes(data)
+
+    result = gdstk.read_gds(filename)
+    repetition = result["TOP"].references[0].repetition
+    assert repetition.v1 == (0, 0)
+    assert repetition.v2[0] == 0
+
+    output = tmp_path / "array_out.gds"
+    result.write_gds(output)
+    assert output.stat().st_size < 2 * filename.stat().st_size
