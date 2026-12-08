@@ -926,62 +926,33 @@ ErrorCode FlexPath::to_oas(OasisStream& out, OasisState& state) {
 
     Array<Vec2> point_array = {};
     point_array.ensure_slots(spine.point_array.count);
+    Array<IntVec2> scaled_points = {};
 
     FlexPathElement* el = elements;
     for (uint64_t ne = 0; ne < num_elements; ne++, el++) {
-        uint8_t info = 0xFB;
-        if (has_repetition) info |= 0x04;
-
-        oasis_putc((int)OasisRecord::PATH, out);
-        oasis_putc(info, out);
-        oasis_write_unsigned_integer(out, get_layer(el->tag));
-        oasis_write_unsigned_integer(out, get_type(el->tag));
         uint64_t half_width = (uint64_t)llround(el->half_width_and_offset[0].u * state.scaling);
-        oasis_write_unsigned_integer(out, half_width);
-
-        switch (el->end_type) {
-            case EndType::Extended: {
-                uint8_t extension_scheme = 0;
-                int64_t start_extension = (int64_t)llround(el->end_extensions.u * state.scaling);
-                int64_t end_extension = (int64_t)llround(el->end_extensions.v * state.scaling);
-                if (start_extension == 0) {
-                    extension_scheme |= 0x04;
-                } else if (start_extension > 0 && (uint64_t)start_extension == half_width) {
-                    extension_scheme |= 0x08;
-                    start_extension = 0;
-                } else {
-                    extension_scheme |= 0x0C;
-                }
-                if (end_extension == 0) {
-                    extension_scheme |= 0x01;
-                } else if (end_extension > 0 && (uint64_t)end_extension == half_width) {
-                    extension_scheme |= 0x02;
-                    end_extension = 0;
-                } else {
-                    extension_scheme |= 0x03;
-                }
-                oasis_putc(extension_scheme, out);
-                if (start_extension != 0) oasis_write_integer(out, start_extension);
-                if (end_extension != 0) oasis_write_integer(out, end_extension);
-            } break;
-            case EndType::HalfWidth:
-                oasis_putc(0x0A, out);
-                break;
-            default:  // Flush
-                oasis_putc(0x05, out);
-        }
+        int64_t start_extension = 0;
+        int64_t end_extension = 0;
+        if (el->end_type == EndType::Extended) {
+            start_extension = (int64_t)llround(el->end_extensions.u * state.scaling);
+            end_extension = (int64_t)llround(el->end_extensions.v * state.scaling);
+        } else if (el->end_type == EndType::HalfWidth) {
+            start_extension = (int64_t)half_width;
+            end_extension = (int64_t)half_width;
+        }  // Other end types are written as flush
 
         ErrorCode err = element_center(el, point_array);
         if (err != ErrorCode::NoError) error_code = err;
-        oasis_write_point_list(out, point_array, state.scaling, false);
-        oasis_write_integer(out, (int64_t)llround(point_array[0].x * state.scaling));
-        oasis_write_integer(out, (int64_t)llround(point_array[0].y * state.scaling));
+        scale_and_round_array(point_array, state.scaling, scaled_points);
+        oasis_write_path(out, state, el->tag, half_width, start_extension, end_extension,
+                         scaled_points, has_repetition);
         if (has_repetition) oasis_write_repetition(out, repetition, state.scaling);
         err = properties_to_oas(properties, out, state);
         if (err != ErrorCode::NoError) error_code = err;
 
         point_array.count = 0;
     }
+    scaled_points.clear();
     point_array.clear();
     return error_code;
 }

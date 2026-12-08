@@ -405,6 +405,48 @@ static void* zalloc(void*, uInt count, uInt size) { return allocate(count * size
 
 static void zfree(void*, void* ptr) { free_allocation(ptr); }
 
+// Start buffering records that end_cblock will write as a CBLOCK (no-op without compression)
+static void begin_cblock(OasisStream& out, uint8_t compression_level) {
+    if (compression_level > 0) out.cursor = out.data;
+}
+
+// Write the records buffered since begin_cblock as a CBLOCK, if any
+static ErrorCode end_cblock(OasisStream& out, uint8_t compression_level) {
+    if (compression_level == 0) return ErrorCode::NoError;
+
+    ErrorCode error_code = ErrorCode::NoError;
+    uint64_t uncompressed_size = out.cursor - out.data;
+    out.cursor = NULL;
+    if (uncompressed_size == 0) return error_code;
+
+    z_stream s = {};
+    s.zalloc = zalloc;
+    s.zfree = zfree;
+    if (deflateInit2(&s, compression_level, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
+        if (error_logger) fputs("[GDSTK] Unable to initialize zlib.\n", error_logger);
+        error_code = ErrorCode::ZlibError;
+    }
+    s.avail_out = deflateBound(&s, (uLong)uncompressed_size);
+    uint8_t* buffer = (uint8_t*)allocate(s.avail_out);
+    s.next_out = buffer;
+    s.avail_in = (uInt)uncompressed_size;
+    s.next_in = out.data;
+    int ret = deflate(&s, Z_FINISH);
+    if (ret != Z_STREAM_END) {
+        if (error_logger) fputs("[GDSTK] Unable to compress CBLOCK.\n", error_logger);
+        error_code = ErrorCode::ZlibError;
+    }
+
+    oasis_putc((int)OasisRecord::CBLOCK, out);
+    oasis_putc(0, out);
+    oasis_write_unsigned_integer(out, uncompressed_size);
+    oasis_write_unsigned_integer(out, s.total_out);
+    oasis_write(buffer, 1, s.total_out, out);
+    free_allocation(buffer);
+    deflateEnd(&s);
+    return error_code;
+}
+
 ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
                              uint8_t compression_level, uint16_t config_flags) {
     ErrorCode error_code = ErrorCode::NoError;
@@ -613,11 +655,13 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
 
         assert(cell_name_map.get(cell->name) == i);
 
-        if (compression_level > 0) {
-            out.cursor = out.data;
-        }
+        // The CELL record resets all modal variables
+        state.modal = {};
+        OasisModalState& modal = state.modal;
+        oasis_putc((int)OasisRecord::XYRELATIVE, out);
 
-        // TODO: Use modal variables
+        begin_cblock(out, compression_level);
+
         // Cell contents
         Polygon** poly_p = cell->polygon_array.items;
         for (uint64_t j = cell->polygon_array.count; j > 0; j--) {
@@ -681,40 +725,48 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
             }
             const char* name_ = (ref->type == ReferenceType::Cell) ? ref->cell->name : ref->name;
             bool reference_exists = cell_name_map.has_key(name_);
-            uint8_t info = reference_exists ? 0xF0 : 0xB0;
+            const bool write_cell =
+                modal.placement_cell == NULL || strcmp(modal.placement_cell, name_) != 0;
+            modal.placement_cell = name_;
+            const IntVec2 origin = {(int64_t)llround(ref->origin.x * state.scaling),
+                                    (int64_t)llround(ref->origin.y * state.scaling)};
+            const IntVec2 delta = oasis_modal_xy_delta(modal.placement_pos, origin);
+            // Info bits common to both placement records: C (0x80), N (0x40), X (0x20),
+            // Y (0x10), R (0x08), F (0x01)
+            uint8_t info = 0;
+            if (write_cell) info |= reference_exists ? 0xC0 : 0x80;
+            if (delta.x != 0) info |= 0x20;
+            if (delta.y != 0) info |= 0x10;
             bool has_repetition = ref->repetition.get_count() > 1;
             if (has_repetition) info |= 0x08;
             if (ref->x_reflection) info |= 0x01;
             int64_t m;
-            if (ref->magnification == 1.0 && is_multiple_of_pi_over_2(ref->rotation, m)) {
+            const bool simple_transform =
+                ref->magnification == 1.0 && is_multiple_of_pi_over_2(ref->rotation, m);
+            if (simple_transform) {
                 if (m < 0) {
                     info |= ((uint8_t)(0x03 & ((m % 4) + 4))) << 1;
                 } else {
                     info |= ((uint8_t)(0x03 & (m % 4))) << 1;
                 }
                 oasis_putc((int)OasisRecord::PLACEMENT, out);
-                oasis_putc(info, out);
-                if (reference_exists) {
-                    uint64_t index = cell_name_map.get(name_);
-                    oasis_write_unsigned_integer(out, index);
-                } else {
-                    uint64_t len = strlen(name_);
-                    oasis_write_unsigned_integer(out, len);
-                    oasis_write(ref->name, 1, len, out);
-                }
             } else {
                 if (ref->magnification != 1) info |= 0x04;
                 if (ref->rotation != 0) info |= 0x02;
                 oasis_putc((int)OasisRecord::PLACEMENT_TRANSFORM, out);
-                oasis_putc(info, out);
+            }
+            oasis_putc(info, out);
+            if (write_cell) {
                 if (reference_exists) {
                     uint64_t index = cell_name_map.get(name_);
                     oasis_write_unsigned_integer(out, index);
                 } else {
                     uint64_t len = strlen(name_);
                     oasis_write_unsigned_integer(out, len);
-                    oasis_write(ref->name, 1, len, out);
+                    oasis_write(name_, 1, len, out);
                 }
+            }
+            if (!simple_transform) {
                 if (ref->magnification != 1) {
                     oasis_write_real(out, ref->magnification);
                 }
@@ -722,8 +774,7 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
                     oasis_write_real(out, ref->rotation * (180.0 / M_PI));
                 }
             }
-            oasis_write_integer(out, (int64_t)llround(ref->origin.x * state.scaling));
-            oasis_write_integer(out, (int64_t)llround(ref->origin.y * state.scaling));
+            oasis_write_xy_delta(out, delta);
             if (has_repetition) oasis_write_repetition(out, ref->repetition, state.scaling);
             err = properties_to_oas(ref->properties, out, state);
             if (err != ErrorCode::NoError) error_code = err;
@@ -732,11 +783,6 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
         Label** label_p = cell->label_array.items;
         for (uint64_t j = cell->label_array.count; j > 0; j--) {
             Label* label = *label_p++;
-            uint8_t info = 0x7B;
-            bool has_repetition = label->repetition.get_count() > 1;
-            if (has_repetition) info |= 0x04;
-            oasis_putc((int)OasisRecord::TEXT, out);
-            oasis_putc(info, out);
             uint64_t index;
             if (text_string_map.has_key(label->text)) {
                 index = text_string_map.get(label->text);
@@ -744,53 +790,40 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
                 index = text_string_map.count;
                 text_string_map.set(label->text, index);
             }
-            oasis_write_unsigned_integer(out, index);
-            oasis_write_unsigned_integer(out, get_layer(label->tag));
-            oasis_write_unsigned_integer(out, get_type(label->tag));
-            oasis_write_integer(out, (int64_t)llround(label->origin.x * state.scaling));
-            oasis_write_integer(out, (int64_t)llround(label->origin.y * state.scaling));
+            const bool write_string = modal.text_string.update(index);
+            const bool write_textlayer = modal.textlayer.update(get_layer(label->tag));
+            const bool write_texttype = modal.texttype.update(get_type(label->tag));
+            const IntVec2 origin = {(int64_t)llround(label->origin.x * state.scaling),
+                                    (int64_t)llround(label->origin.y * state.scaling)};
+            const IntVec2 delta = oasis_modal_xy_delta(modal.text_pos, origin);
+            bool has_repetition = label->repetition.get_count() > 1;
+            // Info bits: C (0x40), N (0x20), X (0x10), Y (0x08), R (0x04), T (0x02), L (0x01)
+            uint8_t info = 0;
+            if (write_string) info |= 0x60;
+            if (delta.x != 0) info |= 0x10;
+            if (delta.y != 0) info |= 0x08;
+            if (has_repetition) info |= 0x04;
+            if (write_texttype) info |= 0x02;
+            if (write_textlayer) info |= 0x01;
+            oasis_putc((int)OasisRecord::TEXT, out);
+            oasis_putc(info, out);
+            if (write_string) oasis_write_unsigned_integer(out, index);
+            if (write_textlayer) oasis_write_unsigned_integer(out, get_layer(label->tag));
+            if (write_texttype) oasis_write_unsigned_integer(out, get_type(label->tag));
+            oasis_write_xy_delta(out, delta);
             if (has_repetition) oasis_write_repetition(out, label->repetition, state.scaling);
             err = properties_to_oas(label->properties, out, state);
             if (err != ErrorCode::NoError) error_code = err;
         }
 
-        if (compression_level > 0) {
-            uint64_t uncompressed_size = out.cursor - out.data;
-            out.cursor = NULL;
-
-            // Skip empty cells
-            if (uncompressed_size > 0) {
-                z_stream s = {};
-                s.zalloc = zalloc;
-                s.zfree = zfree;
-                if (deflateInit2(&s, compression_level, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) !=
-                    Z_OK) {
-                    if (error_logger) fputs("[GDSTK] Unable to initialize zlib.\n", error_logger);
-                    error_code = ErrorCode::ZlibError;
-                }
-                s.avail_out = deflateBound(&s, (uLong)uncompressed_size);
-                uint8_t* buffer = (uint8_t*)allocate(s.avail_out);
-                s.next_out = buffer;
-                s.avail_in = (uInt)uncompressed_size;
-                s.next_in = out.data;
-                int ret = deflate(&s, Z_FINISH);
-                if (ret != Z_STREAM_END) {
-                    if (error_logger) fputs("[GDSTK] Unable to compress CBLOCK.\n", error_logger);
-                    error_code = ErrorCode::ZlibError;
-                }
-
-                oasis_putc((int)OasisRecord::CBLOCK, out);
-                oasis_putc(0, out);
-                oasis_write_unsigned_integer(out, uncompressed_size);
-                oasis_write_unsigned_integer(out, s.total_out);
-                oasis_write(buffer, 1, s.total_out, out);
-                free_allocation(buffer);
-                deflateEnd(&s);
-            }
-        }
+        // Empty cells are not compressed
+        err = end_cblock(out, compression_level);
+        if (err != ErrorCode::NoError) error_code = err;
     }
 
+    // Name tables are compressed as well.  Their offsets point to the CBLOCK records.
     uint64_t cell_name_offset = c_size > 0 ? ftell(out.file) : 0;
+    begin_cblock(out, compression_level);
     cell_p = cell_array.items;
     Map<GeometryInfo> cache = {};
     for (uint64_t i = 0; i < c_size; i++) {
@@ -834,8 +867,11 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
         item->value.clear();
     }
     cache.clear();
+    err = end_cblock(out, compression_level);
+    if (err != ErrorCode::NoError) error_code = err;
 
     uint64_t text_string_offset = text_string_map.count > 0 ? ftell(out.file) : 0;
+    begin_cblock(out, compression_level);
     for (MapItem<uint64_t>* item = text_string_map.next(NULL); item;
          item = text_string_map.next(item)) {
         oasis_putc((int)OasisRecord::TEXTSTRING, out);
@@ -844,8 +880,11 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
         oasis_write(item->key, 1, len, out);
         oasis_write_unsigned_integer(out, item->value);
     }
+    err = end_cblock(out, compression_level);
+    if (err != ErrorCode::NoError) error_code = err;
 
     uint64_t prop_name_offset = state.property_name_map.count > 0 ? ftell(out.file) : 0;
+    begin_cblock(out, compression_level);
     for (MapItem<uint64_t>* item = state.property_name_map.next(NULL); item;
          item = state.property_name_map.next(item)) {
         oasis_putc((int)OasisRecord::PROPNAME, out);
@@ -854,8 +893,11 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
         oasis_write(item->key, 1, len, out);
         oasis_write_unsigned_integer(out, item->value);
     }
+    err = end_cblock(out, compression_level);
+    if (err != ErrorCode::NoError) error_code = err;
 
     uint64_t prop_string_offset = state.property_value_array.count > 0 ? ftell(out.file) : 0;
+    begin_cblock(out, compression_level);
     PropertyValue** value_p = state.property_value_array.items;
     for (uint64_t i = state.property_value_array.count; i > 0; i--) {
         PropertyValue* value = *value_p++;
@@ -863,9 +905,14 @@ ErrorCode Library::write_oas(const char* filename, double circle_tolerance,
         oasis_write_unsigned_integer(out, value->count);
         oasis_write(value->bytes, 1, value->count, out);
     }
+    err = end_cblock(out, compression_level);
+    if (err != ErrorCode::NoError) error_code = err;
 
     uint64_t layer_name_offset = layer_names.count > 0 ? ftell(out.file) : 0;
+    begin_cblock(out, compression_level);
     layernames_to_oas(layer_names, out);
+    err = end_cblock(out, compression_level);
+    if (err != ErrorCode::NoError) error_code = err;
 
     oasis_putc((int)OasisRecord::END, out);
 

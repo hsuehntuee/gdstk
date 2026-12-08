@@ -1,10 +1,14 @@
 # Changelog
 
 ## Unreleased
+### Changed
+- Smaller OASIS output: the writer reuses modal variables (layer, datatype, dimensions, path parameters, text strings, placement cells) and writes positions relative to the previous element (#281).
+- OASIS name tables (cell names, text strings, property names and strings, layer names) are compressed in CBLOCKs, like cells (#281).
 ### Fixed
 - `FlexPath` segments exactly one tolerance long dropped on OASIS/GDSII output due to floating point rounding (#277).
 - GDSII array references expanded into individual references on output when FP contraction (e.g. arm64 builds) left rounding residue in zero array vectors read from file (#327).
 - Empty point list written to OASIS for paths that collapse to a single point, which made the whole file unreadable by other tools such as KLayout.
+- Corrupted cell name in OASIS output for references to cells not included in the library.
 
 ## 1.0.2 - 2026-10-19
 ### Fixed

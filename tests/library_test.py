@@ -16,6 +16,8 @@ import pytest
 
 import gdstk
 
+from conftest import assert_same_shape
+
 
 @pytest.fixture
 def tree():
@@ -782,3 +784,176 @@ def test_oas_single_point_path(tmp_path: pathlib.Path):
     spine = result[0].spine()
     assert len(spine) == 2
     assert numpy.allclose(spine, ((0, 0), (0, 0)))
+
+
+def test_oas_reference_to_cell_outside_library(tmp_path: pathlib.Path):
+    # The referenced cell is not written, so the reference must keep its name
+    top = gdstk.Cell("top")
+    top.add(gdstk.Reference(gdstk.Cell("child"), (1, 2)))
+    lib = gdstk.Library()
+    lib.add(top)
+    fname = tmp_path / "out.oas"
+    lib.write_oas(fname)
+    with pytest.warns(RuntimeWarning, match="Missing reference"):
+        reference = gdstk.read_oas(fname).cells[0].references[0]
+    assert reference.cell == "child"
+
+@pytest.mark.parametrize("compression_level", (0, 6))
+def test_oas_modal_variables_roundtrip(compression_level, tmp_path: pathlib.Path):
+    # Sequences that reuse and change every modal variable used by the writer
+    cell_a = gdstk.Cell("modal_a")
+    polygons = [
+        gdstk.rectangle((0, 0), (1, 2)),
+        gdstk.rectangle((3, 0), (4, 2)),
+        gdstk.rectangle((5, 0), (8, 3)),
+        gdstk.rectangle((9, 0), (10, 2)),
+        gdstk.rectangle((8, 3), (9, 5), layer=2, datatype=3),
+        gdstk.rectangle((8, 6), (9, 8)),
+        gdstk.Polygon([(0, 10), (4, 10), (3, 13), (1, 13)]),
+        gdstk.Polygon([(5, 10), (9, 10), (8, 13), (6, 13)]),
+        gdstk.Polygon([(0, 20), (2, 20), (2, 22)]),
+        gdstk.Polygon([(3, 20), (5, 20), (5, 22)]),
+        gdstk.rectangle((6, 20), (7, 23)),
+        gdstk.Polygon([(0, 30), (3, 30), (3, 31), (1, 31), (1, 33), (0, 33)]),
+        gdstk.Polygon([(5, 30), (8, 30), (8, 31), (6, 31), (6, 33), (5, 33)]),
+    ]
+    cell_a.add(*polygons)
+    paths = [
+        gdstk.FlexPath([(0, 40), (5, 40)], 0.2, simple_path=True),
+        gdstk.FlexPath([(0, 41), (5, 41)], 0.2, simple_path=True),
+        gdstk.FlexPath([(0, 42), (5, 42)], 0.2, ends=(0.1, 0.3), simple_path=True),
+        gdstk.FlexPath([(0, 43), (5, 43)], 0.4, ends=(0.1, 0.3), simple_path=True),
+        gdstk.FlexPath([(0, 43.5), (5, 43.5)], 0.4, ends=(0.1, 0.5), simple_path=True),
+        gdstk.FlexPath([(0, 44), (5, 44)], 0.4, ends="extended", simple_path=True),
+        gdstk.FlexPath([(0, 45), (5, 45)], 0.6, ends="extended", simple_path=True),
+        gdstk.RobustPath((0, 46), 0.6, ends="extended", simple_path=True).segment((5, 46)),
+    ]
+    cell_a.add(*paths)
+    labels = [
+        gdstk.Label("A", (0, 50), layer=1, texttype=0),
+        gdstk.Label("A", (1, 50), layer=1, texttype=0),
+        gdstk.Label("B", (1, 51), layer=1, texttype=2),
+        gdstk.Label("A", (1, 51), layer=3, texttype=2),
+    ]
+    cell_a.add(*labels)
+
+    # Positions are reset with every cell
+    cell_b = gdstk.Cell("modal_b")
+    cell_b.add(gdstk.rectangle((8, 6), (9, 8)))
+    references = [
+        gdstk.Reference(cell_a, (10, 0)),
+        gdstk.Reference(cell_a, (20, 0)),
+        gdstk.Reference("external", (20, 5)),
+        gdstk.Reference("external", (20, 10), rotation=numpy.pi / 2),
+        gdstk.Reference(cell_a, (20, 10), rotation=0.3, magnification=2),
+        gdstk.Reference(cell_a, (20, 10), columns=2, rows=1, spacing=(5, 0)),
+    ]
+    cell_b.add(*references)
+    cell_b.add(gdstk.Label("A", (0, 0), layer=1, texttype=0))
+
+    lib = gdstk.Library()
+    lib.add(cell_a, cell_b)
+    fname = tmp_path / "modal.oas"
+    lib.write_oas(fname, compression_level=compression_level)
+    with pytest.warns(RuntimeWarning, match="Missing reference"):
+        cells = {c.name: c for c in gdstk.read_oas(fname).cells}
+
+    result = cells["modal_a"]
+    assert len(result.polygons) == len(polygons)
+    for expected, read in zip(polygons, result.polygons):
+        assert (read.layer, read.datatype) == (expected.layer, expected.datatype)
+        assert_same_shape(expected, read)
+    assert len(result.paths) == len(paths)
+    for expected, read in zip(paths, result.paths):
+        assert numpy.allclose(read.spine(), expected.spine())
+        if isinstance(expected, gdstk.RobustPath):
+            width = expected.widths(0)
+        else:
+            width = expected.widths()[0]
+        assert numpy.allclose(read.widths()[0], width)
+        assert read.ends == expected.ends
+    assert len(result.labels) == len(labels)
+    for expected, read in zip(labels, result.labels):
+        assert read.text == expected.text
+        assert numpy.allclose(read.origin, expected.origin)
+        assert (read.layer, read.texttype) == (expected.layer, expected.texttype)
+
+    result = cells["modal_b"]
+    assert_same_shape(cell_b.polygons[0], result.polygons[0])
+    assert len(result.references) == len(references)
+    for expected, read in zip(references, result.references):
+        if isinstance(expected.cell, str):
+            assert read.cell == expected.cell
+        else:
+            assert read.cell.name == expected.cell.name
+        assert numpy.allclose(read.origin, expected.origin)
+        assert numpy.isclose(read.rotation, expected.rotation)
+        assert read.magnification == expected.magnification
+        assert read.repetition.size == expected.repetition.size
+    assert result.labels[0].text == "A"
+    assert numpy.allclose(result.labels[0].origin, (0, 0))
+
+
+def test_oas_modal_variables_size(tmp_path: pathlib.Path):
+    # Repeated rectangles only need the record type, info byte and x delta
+    n = 1000
+    cell = gdstk.Cell("rects")
+    cell.add(
+        *(gdstk.rectangle((2 * i, 0), (2 * i + 1, 1), layer=34, datatype=150) for i in range(n))
+    )
+    lib = gdstk.Library()
+    lib.add(cell)
+    fname = tmp_path / "rects.oas"
+    lib.write_oas(fname, compression_level=0)
+    assert fname.stat().st_size < 5 * n
+    assert len(gdstk.read_oas(fname).cells[0].polygons) == n
+
+
+def _oas_table_offsets(data: bytes):
+    # The END record takes the last 256 bytes; table-offsets are 6 (flag, offset) pairs
+    end = data[-256:]
+    assert end[0] == 2
+    offsets = []
+    i = 1
+    for _ in range(6):
+        assert end[i] == 1
+        i += 1
+        value = shift = 0
+        while True:
+            byte = end[i]
+            i += 1
+            value |= (byte & 0x7F) << shift
+            shift += 7
+            if byte < 0x80:
+                break
+        offsets.append(value)
+    return offsets
+
+
+@pytest.mark.parametrize("compression_level", (0, 6))
+def test_oas_name_tables(compression_level, tmp_path: pathlib.Path):
+    lib = gdstk.Library()
+    cell = lib.new_cell("top")
+    rect = gdstk.rectangle((0, 0), (1, 1))
+    rect.set_property("net", "VDD")
+    cell.add(rect, gdstk.Label("pin", (0, 0)))
+    lib.layer_names = {(1, 0): ("M1_DRAW", "M1_TEXT")}
+    fname = tmp_path / "tables.oas"
+    lib.write_oas(fname, compression_level=compression_level, validation="crc32")
+    assert gdstk.oas_validate(fname)[0]
+
+    # Tables are compressed into CBLOCKs, which the offsets point to
+    data = fname.read_bytes()
+    offsets = _oas_table_offsets(data)
+    # CELLNAME_IMPLICIT, TEXTSTRING, PROPNAME, PROPSTRING_IMPLICIT, LAYERNAME (data)
+    first_records = (3, 6, 8, 9, 11)
+    for offset, record in zip(offsets, first_records):
+        assert offset > 0
+        assert data[offset] == (34 if compression_level > 0 else record)
+
+    result = gdstk.read_oas(fname)
+    assert result.layer_names == lib.layer_names
+    result = result.cells[0]
+    assert result.name == "top"
+    assert result.labels[0].text == "pin"
+    assert result.polygons[0].get_property("net") == [b"VDD"]

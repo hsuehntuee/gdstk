@@ -990,4 +990,49 @@ void oasis_write_repetition(OasisStream& out, const Repetition repetition, doubl
     }
 }
 
+// Extension scheme for a single path end: 1 (flush), 2 (half width) or 3 (explicit)
+static uint8_t path_extension_scheme(int64_t extension, uint64_t half_width) {
+    if (extension == 0) return 1;
+    if (extension > 0 && (uint64_t)extension == half_width) return 2;
+    return 3;
+}
+
+void oasis_write_path(OasisStream& out, OasisState& state, Tag tag, uint64_t half_width,
+                      int64_t start_extension, int64_t end_extension, Array<IntVec2>& points,
+                      bool has_repetition) {
+    OasisModalState& modal = state.modal;
+    const bool write_layer = modal.layer.update(get_layer(tag));
+    const bool write_datatype = modal.datatype.update(get_type(tag));
+    const bool write_half_width = modal.path_halfwidth.update(half_width);
+    // Both modal extensions must be updated, so the calls cannot be short-circuited.
+    const bool start_changed = modal.path_start_extension.update(start_extension);
+    const bool end_changed = modal.path_end_extension.update(end_extension);
+    const bool write_extensions = start_changed || end_changed;
+    const IntVec2 delta = oasis_modal_xy_delta(modal.geometry_pos, points[0]);
+
+    uint8_t info = 0x20;
+    if (write_extensions) info |= 0x80;
+    if (write_half_width) info |= 0x40;
+    if (delta.x != 0) info |= 0x10;
+    if (delta.y != 0) info |= 0x08;
+    if (has_repetition) info |= 0x04;
+    if (write_datatype) info |= 0x02;
+    if (write_layer) info |= 0x01;
+
+    oasis_putc((int)OasisRecord::PATH, out);
+    oasis_putc(info, out);
+    if (write_layer) oasis_write_unsigned_integer(out, get_layer(tag));
+    if (write_datatype) oasis_write_unsigned_integer(out, get_type(tag));
+    if (write_half_width) oasis_write_unsigned_integer(out, half_width);
+    if (write_extensions) {
+        const uint8_t start_scheme = path_extension_scheme(start_extension, half_width);
+        const uint8_t end_scheme = path_extension_scheme(end_extension, half_width);
+        oasis_putc((start_scheme << 2) | end_scheme, out);
+        if (start_scheme == 3) oasis_write_integer(out, start_extension);
+        if (end_scheme == 3) oasis_write_integer(out, end_extension);
+    }
+    oasis_write_point_list(out, points, false);
+    oasis_write_xy_delta(out, delta);
+}
+
 }  // namespace gdstk

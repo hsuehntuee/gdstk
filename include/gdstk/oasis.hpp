@@ -154,13 +154,60 @@ struct OasisStream {
     ErrorCode error_code;
 };
 
+// Modal variable as seen by a reader of the file being written.
+template <class T>
+struct OasisModalValue {
+    T value;
+    bool defined;
+
+    // Returns true if new_value must be written explicitly, i.e., it differs from the modal
+    // value, and updates the modal value.
+    bool update(T new_value) {
+        if (defined && value == new_value) return false;
+        value = new_value;
+        defined = true;
+        return true;
+    }
+};
+
+// Modal variables used by the writer.  They are reset at the beginning of every cell, as are
+// the reader's.  The writer always uses relative xy-mode within cells.
+struct OasisModalState {
+    // Positions are reset to 0 at the beginning of each cell
+    IntVec2 placement_pos;
+    IntVec2 text_pos;
+    IntVec2 geometry_pos;
+    // Compared by content, not by address; NULL when undefined
+    const char* placement_cell;
+    OasisModalValue<uint64_t> text_string;
+    OasisModalValue<uint32_t> textlayer;
+    OasisModalValue<uint32_t> texttype;
+    OasisModalValue<uint32_t> layer;
+    OasisModalValue<uint32_t> datatype;
+    OasisModalValue<uint64_t> geometry_w;
+    OasisModalValue<uint64_t> geometry_h;
+    OasisModalValue<uint64_t> path_halfwidth;
+    OasisModalValue<int64_t> path_start_extension;
+    OasisModalValue<int64_t> path_end_extension;
+    OasisModalValue<uint8_t> ctrapezoid_type;
+    OasisModalValue<uint64_t> circle_radius;
+};
+
 struct OasisState {
     double scaling;
     double circle_tolerance;
     Map<uint64_t> property_name_map;
     Array<PropertyValue*> property_value_array;
     uint16_t config_flags;
+    OasisModalState modal;
 };
+
+// Updates the modal position and returns the delta to be written in relative xy-mode.
+inline IntVec2 oasis_modal_xy_delta(IntVec2& modal_pos, const IntVec2 pos) {
+    IntVec2 delta = pos - modal_pos;
+    modal_pos = pos;
+    return delta;
+}
 
 ErrorCode oasis_read(void* buffer, size_t size, size_t count, OasisStream& in);
 
@@ -222,6 +269,19 @@ void oasis_write_point_list(OasisStream& out, const Array<Vec2> points, double s
 
 // This should only be called with repetition.get_count() > 1
 void oasis_write_repetition(OasisStream& out, const Repetition repetition, double scaling);
+
+// Writes a PATH record, up to (excluding) the repetition, using the modal state.  Deltas between
+// neighboring points will be calculated in-place, as in oasis_write_point_list.
+void oasis_write_path(OasisStream& out, OasisState& state, Tag tag, uint64_t half_width,
+                      int64_t start_extension, int64_t end_extension, Array<IntVec2>& points,
+                      bool has_repetition);
+
+// Writes the x and y fields of a record in relative xy-mode, omitting zero deltas.  The info byte
+// of the record must flag exactly the non-zero deltas.
+inline void oasis_write_xy_delta(OasisStream& out, const IntVec2 delta) {
+    if (delta.x != 0) oasis_write_integer(out, delta.x);
+    if (delta.y != 0) oasis_write_integer(out, delta.y);
+}
 
 }  // namespace gdstk
 
