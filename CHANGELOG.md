@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 - 2026-12-09
 ### Changed
 - Published on PyPI as `gdstk-ng`, a maintained continuation of gdstk 1.0.2. The module is still imported as `gdstk`.
 - Smaller OASIS output: the writer reuses modal variables (layer, datatype, dimensions, path parameters, text strings, placement cells) and writes positions relative to the previous element (#281).
