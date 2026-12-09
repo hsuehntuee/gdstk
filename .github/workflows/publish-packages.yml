@@ -80,13 +80,21 @@ jobs:
           name: artifact-musllinux-${{ matrix.arch }}
 
   build_macos:
-    name: Build wheels on MacOS
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            archs: x86_64
+          - runner: macos-15
+            archs: universal2
+    name: Build wheels on MacOS (${{ matrix.archs }})
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v5
       - uses: pypa/cibuildwheel@v3.2.1
         env:
-          CIBW_ARCHS_MACOS: "x86_64 universal2"
+          CIBW_ARCHS_MACOS: ${{ matrix.archs }}
           CIBW_BEFORE_ALL_MACOS: >
             wget https://github.com/qhull/qhull/archive/refs/tags/v8.0.2.tar.gz &&
             tar -xf v8.0.2.tar.gz &&
@@ -96,7 +104,7 @@ jobs:
       - uses: actions/upload-artifact@v5
         with:
           path: ./wheelhouse/*.whl
-          name: artifact-macos
+          name: artifact-macos-${{ matrix.archs }}
 
   build_windows:
     strategy:
